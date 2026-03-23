@@ -1,0 +1,297 @@
+import React, { useRef, useMemo, Suspense } from 'react';
+import { Canvas, useFrame } from '@react-three/fiber';
+import { Points, PointMaterial, Float, Sparkles } from '@react-three/drei';
+import { EffectComposer, Bloom, ChromaticAberration, HueSaturation } from '@react-three/postprocessing';
+import * as THREE from 'three';
+
+// ─── CÉREBRO PROCEDURAL (icosaedro deformado em múltiplas camadas) ────────────
+const ProceduralBrain = ({ isListening, intensity }) => {
+    const coreRef  = useRef();
+    const mid1Ref  = useRef();
+    const mid2Ref  = useRef();
+    const outerRef = useRef();
+
+    // Geometrias base clonadas e deformadas para parecerem orgânicas
+    const [coreGeo, mid1Geo, mid2Geo, outerGeo] = useMemo(() => {
+        const makeGeo = (detail, scale, seed) => {
+            const g = new THREE.IcosahedronGeometry(scale, detail);
+            const pos = g.attributes.position;
+            const rng = (x) => Math.sin(x * 127.1 + seed) * 0.5 + 0.5;
+            for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+                const n = rng(x * 13.7 + y * 7.3 + z * 19.1);
+                const bump = 1 + n * 0.22;
+                pos.setXYZ(i, x * bump, y * bump * 1.08, z * bump);
+            }
+            pos.needsUpdate = true;
+            g.computeVertexNormals();
+            return g;
+        };
+        return [makeGeo(4, 1.0, 1), makeGeo(3, 1.22, 2), makeGeo(3, 1.38, 3), makeGeo(2, 1.6, 4)];
+    }, []);
+
+    useFrame(({ clock }) => {
+        const t   = clock.getElapsedTime();
+        const vol = intensity || 0;
+
+        const breathe  = Math.sin(t * 0.9) * 0.04 + Math.sin(t * 2.1) * 0.015;
+        const baseS    = 1 + breathe + (isListening ? vol * 0.35 : 0);
+        const hue      = (t * 0.1) % 1;
+        const hue2     = (t * 0.1 + 0.25) % 1;
+        const hue3     = (t * 0.1 + 0.5)  % 1;
+        const hue4     = (t * 0.1 + 0.72) % 1;
+
+        if (coreRef.current) {
+            coreRef.current.scale.setScalar(baseS);
+            coreRef.current.rotation.y = t * 0.25 + Math.sin(t * 0.4) * 0.3;
+            coreRef.current.rotation.z = Math.sin(t * 0.31) * 0.07;
+            coreRef.current.material.emissive.setHSL(hue, 1, isListening && vol > 0.18 ? 0.7 : 0.5);
+            coreRef.current.material.emissiveIntensity = THREE.MathUtils.lerp(
+                coreRef.current.material.emissiveIntensity,
+                isListening ? 4 + vol * 30 : 2.5, 0.12
+            );
+        }
+        if (mid1Ref.current) {
+            mid1Ref.current.scale.setScalar(baseS * (1 + Math.sin(t * 1.3 + 0.5) * 0.015));
+            mid1Ref.current.rotation.y = -t * 0.18 + Math.cos(t * 0.5) * 0.2;
+            mid1Ref.current.rotation.x = Math.sin(t * 0.22) * 0.06;
+            mid1Ref.current.material.emissive.setHSL(hue2, 1, 0.5);
+            mid1Ref.current.material.emissiveIntensity = 1.8 + vol * 12;
+            mid1Ref.current.material.opacity = 0.45 + vol * 0.25;
+        }
+        if (mid2Ref.current) {
+            mid2Ref.current.scale.setScalar(baseS * (1 + Math.sin(t * 0.9 + 1.0) * 0.02));
+            mid2Ref.current.rotation.y = t * 0.12;
+            mid2Ref.current.rotation.z = Math.sin(t * 0.28) * 0.08;
+            mid2Ref.current.material.emissive.setHSL(hue3, 1, 0.5);
+            mid2Ref.current.material.emissiveIntensity = 1.2 + vol * 8;
+            mid2Ref.current.material.opacity = 0.22 + vol * 0.18;
+        }
+        if (outerRef.current) {
+            outerRef.current.scale.setScalar(baseS * (1 + vol * 0.12));
+            outerRef.current.rotation.y = -t * 0.07;
+            outerRef.current.material.emissive.setHSL(hue4, 1, 0.5);
+            outerRef.current.material.emissiveIntensity = 0.8 + vol * 5;
+            outerRef.current.material.opacity = 0.08 + vol * 0.1;
+        }
+    });
+
+    const matProps = (wireframe, opacity, emissiveInt) => ({
+        color:             0x000000,
+        emissive:          new THREE.Color().setHSL(0.75, 1, 0.5),
+        emissiveIntensity: emissiveInt,
+        transparent:       true,
+        opacity,
+        wireframe,
+        blending:          THREE.AdditiveBlending,
+        side:              THREE.DoubleSide,
+        depthWrite:        false,
+    });
+
+    return (
+        <Float speed={1.8} rotationIntensity={0.5} floatIntensity={1.1}>
+            {/* Núcleo: wireframe denso brilhante */}
+            <mesh ref={coreRef} geometry={coreGeo}>
+                <meshStandardMaterial {...matProps(true, 0.9, 2.5)} />
+            </mesh>
+            {/* Camada 2: wireframe mais esparso */}
+            <mesh ref={mid1Ref} geometry={mid1Geo}>
+                <meshStandardMaterial {...matProps(true, 0.45, 1.8)} />
+            </mesh>
+            {/* Camada 3: sólido semi-transparente */}
+            <mesh ref={mid2Ref} geometry={mid2Geo}>
+                <meshStandardMaterial {...matProps(false, 0.22, 1.2)} />
+            </mesh>
+            {/* Camada exterior: bolha fantasma */}
+            <mesh ref={outerRef} geometry={outerGeo}>
+                <meshStandardMaterial {...matProps(false, 0.08, 0.8)} />
+            </mesh>
+        </Float>
+    );
+};
+
+// ─── TENTÁCULOS ORGÂNICOS ─────────────────────────────────────────────────────
+const Tentacles = ({ intensity }) => {
+    const COUNT    = 22;
+    const SEGMENTS = 32;
+
+    const geoms = useMemo(() => Array.from({ length: COUNT }, () => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SEGMENTS * 3), 3));
+        return g;
+    }), []);
+
+    const data = useMemo(() => Array.from({ length: COUNT }, (_, i) => ({
+        angle:  (i / COUNT) * Math.PI * 2,
+        radius: 1.4 + Math.random() * 0.8,
+        length: 3.2 + Math.random() * 3.5,
+        pA:     Math.random() * Math.PI * 2,
+        pB:     Math.random() * Math.PI * 2,
+        fA:     0.35 + Math.random() * 0.9,
+        fB:     0.5  + Math.random() * 1.1,
+        hue:    i / COUNT,
+        tilt:   (Math.random() - 0.5) * 0.8,
+    })), []);
+
+    useFrame(({ clock }) => {
+        const t   = clock.getElapsedTime();
+        const vol = intensity || 0;
+        data.forEach((td, i) => {
+            const arr = geoms[i].attributes.position.array;
+            const r   = td.radius + vol * 1.8;
+            const bx  = Math.cos(td.angle) * r;
+            const bz  = Math.sin(td.angle) * r;
+            for (let s = 0; s < SEGMENTS; s++) {
+                const f   = s / (SEGMENTS - 1);
+                const wA  = Math.sin(t * td.fA + td.pA + f * Math.PI * 3.5) * f * (1.4 + vol * 2.5);
+                const wB  = Math.cos(t * td.fB + td.pB + f * Math.PI * 2.2) * f * (0.9 + vol * 1.8);
+                arr[s*3]   = bx + Math.cos(td.angle + 0.5) * f * td.length + wA;
+                arr[s*3+1] = td.tilt * f * td.length * 0.4 + f * td.length * 0.3 + wB;
+                arr[s*3+2] = bz + Math.sin(td.angle + 0.5) * f * td.length * 0.7 + wA * 0.6;
+            }
+            geoms[i].attributes.position.needsUpdate = true;
+        });
+    });
+
+    return (
+        <>
+            {data.map((td, i) => (
+                <line key={i} geometry={geoms[i]}>
+                    <lineBasicMaterial
+                        color={new THREE.Color().setHSL(td.hue, 1, 0.6)}
+                        transparent opacity={0.6}
+                        blending={THREE.AdditiveBlending}
+                        depthWrite={false}
+                    />
+                </line>
+            ))}
+        </>
+    );
+};
+
+// ─── ENXAME DE PARTÍCULAS ─────────────────────────────────────────────────────
+const LivingSwarm = ({ intensity }) => {
+    const ref   = useRef();
+    const COUNT = 1400;
+
+    const [positions, colors] = useMemo(() => {
+        const pos  = new Float32Array(COUNT * 3);
+        const cols = new Float32Array(COUNT * 3);
+        const col  = new THREE.Color();
+        for (let i = 0; i < COUNT; i++) {
+            const r   = 2.5 + Math.random() * 9;
+            const th  = Math.random() * Math.PI * 2;
+            const phi = Math.acos(2 * Math.random() - 1);
+            pos[i*3]   = r * Math.sin(phi) * Math.cos(th);
+            pos[i*3+1] = r * Math.sin(phi) * Math.sin(th);
+            pos[i*3+2] = r * Math.cos(phi);
+            col.setHSL(Math.random(), 1, 0.55);
+            cols[i*3] = col.r; cols[i*3+1] = col.g; cols[i*3+2] = col.b;
+        }
+        return [pos, cols];
+    }, []);
+
+    useFrame(({ clock }) => {
+        const t = clock.getElapsedTime();
+        if (!ref.current) return;
+        ref.current.rotation.y = t * 0.08;
+        ref.current.rotation.x = Math.sin(t * 0.14) * 0.35;
+        ref.current.rotation.z = Math.cos(t * 0.21) * 0.28;
+        const s = 1 + (intensity || 0) * 2.8 + Math.sin(t * 1.8) * 0.04;
+        ref.current.scale.setScalar(s);
+    });
+
+    return (
+        <Points ref={ref} positions={positions} colors={colors} stride={3} frustumCulled={false}>
+            <PointMaterial vertexColors transparent size={0.06}
+                sizeAttenuation depthWrite={false} blending={THREE.AdditiveBlending} />
+        </Points>
+    );
+};
+
+// ─── ANÉIS DE ENERGIA ─────────────────────────────────────────────────────────
+const EnergyRing = ({ intensity, hueOff = 0, tiltX = 0, tiltZ = 0, radius = 5.5, spd = 1 }) => {
+    const ref = useRef();
+    useFrame(({ clock }) => {
+        const t   = clock.getElapsedTime();
+        const vol = intensity || 0;
+        if (!ref.current) return;
+        ref.current.rotation.x = tiltX + t * 0.4 * spd + Math.sin(t * 0.7) * 0.3;
+        ref.current.rotation.z = tiltZ + t * 0.25 * spd;
+        const s = 1 + Math.sin(t * 2.5 * spd) * 0.07 + vol * 0.9;
+        ref.current.scale.set(s, s, 0.12 + vol * 0.35);
+        const hue = ((t * 0.1) + hueOff) % 1;
+        ref.current.material.emissive.setHSL(hue, 1, 0.55);
+        ref.current.material.emissiveIntensity = 3 + vol * 10;
+        ref.current.material.opacity           = 0.3 + vol * 0.4;
+    });
+    return (
+        <mesh ref={ref}>
+            <torusGeometry args={[radius, 0.045, 8, 160]} />
+            <meshStandardMaterial color={0x000000} emissive={new THREE.Color(0xff00ff)}
+                emissiveIntensity={3} transparent opacity={0.3}
+                blending={THREE.AdditiveBlending} depthWrite={false} />
+        </mesh>
+    );
+};
+
+// ─── VISUALIZADOR PRINCIPAL ───────────────────────────────────────────────────
+const Visualizer = ({ isListening = false, intensity = 0, width, height }) => {
+    return (
+        <div style={{
+            width:      '100vw',
+            height:     '100vh',
+            position:   'fixed',
+            top: 0, left: 0,
+            background: 'radial-gradient(ellipse at 40% 45%, #1a0035 0%, #060010 55%, #000000 100%)',
+        }}>
+            <Canvas camera={{ position: [0, 0, 7], fov: 50 }} gl={{ antialias: true, alpha: false }}>
+                <Suspense fallback={null}>
+                    <ambientLight intensity={0.2} />
+                    <pointLight position={[ 4,  4,  4]} color="#ff00ff" intensity={8} />
+                    <pointLight position={[-4, -4,  4]} color="#00ffee" intensity={8} />
+                    <pointLight position={[ 0,  5, -3]} color="#8800ff" intensity={5} />
+                    <pointLight position={[ 0, -5,  2]} color="#ff6600" intensity={4} />
+
+                    <ProceduralBrain isListening={isListening} intensity={intensity} />
+                    <Tentacles       intensity={intensity} />
+                    <LivingSwarm     intensity={intensity} />
+                    <EnergyRing intensity={intensity} hueOff={0}    tiltX={0}         tiltZ={0}         radius={5.5} spd={1}   />
+                    <EnergyRing intensity={intensity} hueOff={0.33} tiltX={Math.PI/3} tiltZ={0.2}       radius={4.7} spd={0.8} />
+                    <EnergyRing intensity={intensity} hueOff={0.66} tiltX={-0.4}      tiltZ={Math.PI/4} radius={6.3} spd={1.4} />
+
+                    <Sparkles count={220} scale={18} size={2}   speed={0.3} color="#ffffff" opacity={0.25} />
+                    <Sparkles count={90}  scale={11} size={3.5} speed={1.3} color="#ff88ff" opacity={0.4}  />
+
+                    <EffectComposer>
+                        <Bloom intensity={5} luminanceThreshold={0.03} luminanceSmoothing={0.7} mipmapBlur />
+                        <ChromaticAberration offset={[0.005, 0.005]} />
+                        <HueSaturation saturation={0.6} hue={0} />
+                    </EffectComposer>
+                </Suspense>
+            </Canvas>
+
+            {/* Scanlines */}
+            <div style={{
+                position: 'absolute', inset: 0, pointerEvents: 'none',
+                background: 'repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.07) 2px, rgba(0,0,0,0.07) 4px)',
+                mixBlendMode: 'overlay',
+            }} />
+            {/* Vinheta */}
+            <div style={{
+                position: 'absolute', inset: 0, pointerEvents: 'none',
+                boxShadow: 'inset 0 0 200px rgba(0,0,0,0.92)',
+            }} />
+            {/* Flash ao falar */}
+            {isListening && (
+                <div style={{
+                    position: 'absolute', inset: 0, pointerEvents: 'none',
+                    background: `radial-gradient(circle at center, rgba(200,0,255,${Math.min((intensity||0) * 0.2, 0.1)}) 0%, transparent 65%)`,
+                    mixBlendMode: 'screen',
+                }} />
+            )}
+        </div>
+    );
+};
+
+export default Visualizer;
